@@ -3,7 +3,7 @@ import threading
 import json
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
-from core import Catalog, ROOT, rank
+from core import Catalog, ROOT, rank, REQUISITES, filter_requisites
 
 class App(tk.Tk):
     def __init__(self):
@@ -28,6 +28,8 @@ class App(tk.Tk):
         toolbar.pack(fill='x', pady=10)
         self.upload = ttk.Button(toolbar, text='+ Загрузить чертежи', command=self.load)
         self.upload.pack(side='left')
+        ttk.Button(toolbar, text='По реквизитам', command=self.search_requisites).pack(side='left', padx=4)
+        ttk.Button(toolbar, text='Инструкция', command=self.show_help).pack(side='right', padx=4)
         self.query = ttk.Entry(toolbar, font=('Segoe UI', 12))
         self.query.pack(side='left', fill='x', expand=True, padx=12)
         self.query.bind('<Return>', lambda e: self.search())
@@ -43,8 +45,19 @@ class App(tk.Tk):
         self.table.pack(fill='both', expand=True)
         self.table.bind('<<TreeviewSelect>>', self.select)
         self.table.bind('<Double-1>', lambda e: self.open_file())
-        form = ttk.LabelFrame(frame, text='Карточка чертежа · проверьте результат распознавания', padding=12)
-        form.pack(fill='both', expand=True, pady=(16, 0))
+        tabs = ttk.Notebook(frame)
+        tabs.pack(fill='both', expand=True, pady=(16, 0))
+        form = ttk.Frame(tabs, padding=12)
+        tabs.add(form, text='Карточка и распознавание')
+        details = ttk.Frame(tabs, padding=12)
+        tabs.add(details, text='Реквизиты чертежа')
+        ttk.Label(details, text='Выберите чертёж в таблице. Перенесите реквизиты из основной надписи оригинала.').grid(row=0, column=0, columnspan=2, sticky='w', pady=6)
+        self.requisite_vars = {key: tk.StringVar() for key in REQUISITES}
+        for i, (key, label) in enumerate(REQUISITES.items(), 1):
+            ttk.Label(details, text=label + (' (ГГГГ-ММ-ДД)' if key == 'drawing_date' else '')).grid(row=i, column=0, sticky='w', pady=5)
+            ttk.Entry(details, textvariable=self.requisite_vars[key]).grid(row=i, column=1, sticky='ew', padx=12)
+        details.columnconfigure(1, weight=1)
+        ttk.Button(details, text='Сохранить карточку', command=self.save).grid(row=7, column=1, sticky='e', pady=8)
         self.title_var, self.dim_var, self.note_var = tk.StringVar(), tk.StringVar(), tk.StringVar()
         for i, (label, var) in enumerate([('Название', self.title_var), ('Размеры (мм, либо укажите см/м)', self.dim_var), ('Описание, материал, обозначение', self.note_var)]):
             ttk.Label(form, text=label).grid(row=i, column=0, sticky='w', pady=3)
@@ -89,6 +102,7 @@ class App(tk.Tk):
         self.title_var.set(''); self.dim_var.set(''); self.note_var.set('')
         self.text.delete('1.0', 'end'); self.confirmed.set(False)
         self.ocr_info.set('')
+        for var in self.requisite_vars.values(): var.set('')
         for row in rows:
             self.table.insert('', 'end', iid=str(row['id']), values=(row['title'], row['dimensions'], row['status'], (matches or {}).get(row['id'], '')))
 
@@ -110,6 +124,7 @@ class App(tk.Tk):
         if not selection: return
         self.current = next(r for r in self.catalog.rows() if r['id'] == int(selection[0]))
         row = self.current
+        for key, var in self.requisite_vars.items(): var.set(row.get(key, ''))
         self.title_var.set(row['title']); self.dim_var.set(row['dimensions']); self.note_var.set(row['notes'])
         self.text.delete('1.0', 'end'); self.text.insert('1.0', row['text'])
         self.confirmed.set(row['status'] == 'Проверен технологом')
@@ -237,7 +252,8 @@ class App(tk.Tk):
         if not self.current: return
         if not self.title_var.get().strip():
             messagebox.showwarning('Название', 'Укажите название чертежа.'); return
-        self.catalog.save(self.current['id'], self.title_var.get().strip(), self.dim_var.get(), self.note_var.get(), self.text.get('1.0', 'end-1c'), self.confirmed.get())
+        self.catalog.save(self.current['id'], self.title_var.get().strip(), self.dim_var.get(), self.note_var.get(), self.text.get('1.0', 'end-1c'), self.confirmed.get(),
+                          {key: var.get() for key, var in self.requisite_vars.items()})
         self.refresh()
         self.status.set('Карточка сохранена. Изменения уже учитываются при поиске.')
 
@@ -245,6 +261,45 @@ class App(tk.Tk):
         if self.current:
             try: os.startfile(self.catalog.root / 'files' / self.current['filename'])
             except OSError as e: messagebox.showerror('Не удалось открыть', str(e))
+
+    def search_requisites(self):
+        window = tk.Toplevel(self)
+        window.title('Поиск по реквизитам чертежей')
+        window.transient(self)
+        window.grab_set()
+        panel = ttk.Frame(window, padding=20)
+        panel.pack(fill='both', expand=True)
+        ttk.Label(panel, text='Заполните одно или несколько полей. Все условия действуют одновременно.').grid(row=0, column=0, columnspan=2, pady=8)
+        fields = {'title': 'Наименование', **REQUISITES, 'status': 'Статус проверки'}
+        variables = {key: tk.StringVar() for key in fields}
+        for i, (key, label) in enumerate(fields.items(), 1):
+            ttk.Label(panel, text=label).grid(row=i, column=0, sticky='w', pady=5)
+            if key == 'status':
+                entry = ttk.Combobox(panel, textvariable=variables[key], state='readonly', values=['', 'Проверен технологом', 'Требует проверки'])
+            else:
+                entry = ttk.Entry(panel, textvariable=variables[key], width=40)
+            entry.grid(row=i, column=1, sticky='ew', padx=12)
+        exact = tk.BooleanVar()
+        ttk.Checkbutton(panel, text='Полное совпадение полей (регистр не учитывается)', variable=exact).grid(row=9, column=0, columnspan=2, pady=8)
+        def find():
+            filters = {key: var.get() for key, var in variables.items()}
+            rows = filter_requisites(self.catalog.rows(), filters, exact.get())
+            self.populate(rows)
+            conditions = ', '.join(f'{fields[k]}: {v.strip()}' for k, v in filters.items() if v.strip()) or 'все записи'
+            self.status.set(f'Поиск по реквизитам — {conditions}. Найдено: {len(rows)}. ' + ('Показаны все совпадения.' if rows else 'Проверьте условия и заполнение реквизитов в карточках.'))
+            window.destroy()
+        ttk.Button(panel, text='Найти чертежи', command=find).grid(row=10, column=1, sticky='e')
+        window.bind('<Return>', lambda event: find())
+
+    def show_help(self):
+        window = tk.Toplevel(self)
+        window.title('Инструкция пользователя')
+        window.geometry('850x650')
+        from tkinter.scrolledtext import ScrolledText
+        content = ScrolledText(window, wrap='word', font=('Segoe UI', 11), padx=16, pady=16)
+        content.pack(fill='both', expand=True)
+        content.insert('1.0', (ROOT / 'ИНСТРУКЦИЯ.md').read_text(encoding='utf-8'))
+        content.configure(state='disabled')
 
     def load(self):
         if self.busy: return

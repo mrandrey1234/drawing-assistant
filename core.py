@@ -11,6 +11,22 @@ import tempfile
 from difflib import SequenceMatcher
 from contextlib import contextmanager
 
+REQUISITES = {'designation': 'Обозначение', 'material': 'Материал',
+              'developer': 'Разработчик', 'drawing_date': 'Дата чертежа',
+              'sheet': 'Лист', 'revision': 'Ревизия'}
+
+def filter_requisites(rows, filters, exact=False):
+    """All filled fields must match; identifiers are never parsed as dimensions."""
+    allowed = {'title', 'status', *REQUISITES}
+    if set(filters) - allowed:
+        raise ValueError('Неизвестное поле поиска')
+    def clean(value):
+        return ' '.join(str(value or '').casefold().replace('ё', 'е').split())
+    conditions = {key: clean(value) for key, value in filters.items() if clean(value)}
+    return [row for row in rows if all(
+        clean(row.get(key)) == value if exact or key == 'status'
+        else value in clean(row.get(key)) for key, value in conditions.items())]
+
 def normalize(text):
     return text.lower().replace('ё', 'е').replace(',', '.')
 
@@ -79,7 +95,7 @@ class Catalog:
                 filename TEXT NOT NULL, text TEXT DEFAULT '', notes TEXT DEFAULT '',
                 dimensions TEXT DEFAULT '', status TEXT DEFAULT 'Требует проверки')''')
             columns = {r[1] for r in db.execute('PRAGMA table_info(drawings)')}
-            for name in ('auto_dimensions', 'ocr_text', 'ai_result'):
+            for name in ('auto_dimensions', 'ocr_text', 'ai_result', *REQUISITES):
                 if name not in columns:
                     db.execute(f"ALTER TABLE drawings ADD COLUMN {name} TEXT DEFAULT ''")
 
@@ -133,10 +149,15 @@ class Catalog:
                        (new_text, dimensions if editable else current['dimensions'], dimensions, text, item_id))
         return dimensions
 
-    def save(self, item_id, title, dimensions, notes, text, confirmed):
+    def save(self, item_id, title, dimensions, notes, text, confirmed, requisites=None):
+        requisites = requisites or {}
+        if set(requisites) - set(REQUISITES):
+            raise ValueError('Неизвестный реквизит')
         with self.connect() as db:
             db.execute('UPDATE drawings SET title=?,dimensions=?,notes=?,text=?,status=? WHERE id=?',
                        (title, dimensions, notes, text, 'Проверен технологом' if confirmed else 'Требует проверки', item_id))
+            for key, value in requisites.items():
+                db.execute(f'UPDATE drawings SET {key}=? WHERE id=?', (value.strip(), item_id))
 
     def save_analysis(self, item_id, result):
         import json

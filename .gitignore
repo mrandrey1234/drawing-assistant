@@ -1,4 +1,5 @@
 .deps/
+offline_packages/
 .venv/
 venv/
 __pycache__/

@@ -64,4 +64,25 @@ class TransferTests(unittest.TestCase):
         self.transfer(2)
         self.assertEqual(self.catalog.rows()[0]['dimensions'],'R15')
 
+    def test_requisites_saved_searched_and_help_opened(self):
+        self.app.requisite_vars['designation'].set('АБ.001.002')
+        self.app.requisite_vars['developer'].set('Иванов')
+        self.app.save()
+        self.app.table.selection_set(str(self.item))
+        self.app.update()
+        self.assertEqual(self.app.requisite_vars['designation'].get(), 'АБ.001.002')
+        self.app.search_requisites()
+        self.app.update()
+        dialog = next(w for w in self.app.winfo_children() if isinstance(w, tk.Toplevel))
+        entries = [w for w in descendants(dialog) if isinstance(w, ttk.Entry)]
+        entries[1].insert(0, 'АБ.001')
+        next(w for w in descendants(dialog) if isinstance(w, ttk.Button)).invoke()
+        self.assertEqual(self.app.table.get_children(), (str(self.item),))
+        self.app.show_help()
+        self.app.update()
+        dialog = next(w for w in self.app.winfo_children() if isinstance(w, tk.Toplevel))
+        text = next(w for w in descendants(dialog) if isinstance(w, tk.Text))
+        self.assertIn('Поиск по реквизитам', text.get('1.0', 'end'))
+        dialog.destroy()
+
 if __name__ == '__main__': unittest.main()
