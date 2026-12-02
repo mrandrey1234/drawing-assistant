@@ -1,4 +1,5 @@
 .deps/
+CADLens-source.zip
 offline_packages/
 .venv/
 venv/
@@ -6,6 +7,11 @@ __pycache__/
 *.py[cod]
 data/
 local_ai/runtime/
+local_ai/paddle_env/
+local_ai/paddle_models/
+local_ai/yolo_env/
+local_ai/yolo_models/
+local_ai/test_outputs/
 local_ai/models/
 local_ai/*.zip
 local_ai/*.log
