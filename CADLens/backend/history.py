@@ -46,6 +46,33 @@ def _score(predicted, reference):
             'f1': round(f1 * 100, 1)}
 
 
+def _dimension_candidates(text):
+    """Keep OCR number filtering local to CADLens instead of importing the retired app."""
+    result = []
+    for line in text.splitlines():
+        line = line.strip()
+        if re.search(r'scale|масштаб|fig|рис\.|гост|iso|дата|date|sheet|лист|taper|1\s*:', line, re.I):
+            continue
+        contextual = re.fullmatch(r'([0-9IOil.,]+)\s*(CRS|PCD)', line, re.I)
+        if contextual:
+            line = contextual[1].translate(str.maketrans({'I': '1', 'i': '1', 'l': '1', 'O': '0', 'o': '0'}))
+        for match in re.finditer(r'(?<!\w)([RrРрØø⌀Фф]\s*\d+(?:[.,]\d+)?)', line):
+            value = re.sub(r'\s+', '', match[1]).replace(',', '.')
+            value = re.sub(r'^[Ррr]', 'R', value)
+            value = re.sub(r'^[Øø⌀Фф]', 'Ø', value)
+            if value not in result:
+                result.append(value)
+        clean = re.sub(r'\b(?:mm|мм|cm|см|CRS|PCD)\b', '', line, flags=re.I).strip()
+        if re.fullmatch(r'\d+(?:[.,]\d+)?(?:\s*[xх×; ]\s*\d+(?:[.,]\d+)?)*', clean):
+            for value in re.findall(r'\d+(?:[.,]\d+)?', line):
+                number = float(value.replace(',', '.'))
+                if 0 < number < 100000:
+                    normalized = f'{number:g}'
+                    if normalized not in result:
+                        result.append(normalized)
+    return ' '.join(result)
+
+
 def balloon_dimensions(balloons):
     return _as_numbers([
         balloon.get('nominal_value', '') for balloon in balloons
@@ -55,16 +82,12 @@ def balloon_dimensions(balloons):
 
 
 def paddle_dimensions(result):
-    sys.path.insert(0, str(ROOT))
-    from core import dimension_candidates
     candidate_text = '\n'.join(entry.get('text', '') for entry in result.get('entries', []))
-    return _as_numbers(dimension_candidates(candidate_text).split())
+    return _as_numbers(_dimension_candidates(candidate_text).split())
 
 
 def paddle_detections(result, page_sizes):
     """Turn Paddle's OCR boxes into editable dimension annotations."""
-    sys.path.insert(0, str(ROOT))
-    from core import dimension_candidates
     pages = {number: [] for number in range(1, len(page_sizes) + 1)}
     for entry in result.get('entries', []):
         page = int(entry.get('page', 1))
@@ -74,7 +97,7 @@ def paddle_detections(result, page_sizes):
         width, height = page_sizes[page - 1]
         x = (float(box[0]) + float(box[2])) * width / 2
         y = (float(box[1]) + float(box[3])) * height / 2
-        tokens = dimension_candidates(str(entry.get('text', ''))).split()
+        tokens = _dimension_candidates(str(entry.get('text', ''))).split()
         for token in tokens:
             match = _DIMENSION.search(token)
             if not match:
